@@ -167,7 +167,7 @@ const CapacityPlanner = () => {
     let monthlyCapacity = Array(simParams.durationMonths).fill(0);
     
     // Adaptive scheduling frequency based on total BSC count
-    const hoursPerAttempt = .5;
+    const hoursPerAttempt = Math.max(0.5, Math.min(4, 12 / totalBSCs));
     console.log(`Attempting to schedule batch every ${hoursPerAttempt} hours`);
     
     // Multi-pass scheduling
@@ -199,7 +199,10 @@ const CapacityPlanner = () => {
           qaAvailablePerHour,
           durationHours
         );
-        
+
+        // ✅ New safe-guard checks
+        if (!batch || batch.skip) { failuresInPass++; continue; }  // << must have
+              
         if (batch && batch.completionHour <= durationHours) {
           // Accept every valid batch (ignore workforce constraints)
           schedule.push(...batch.processes);
@@ -232,7 +235,7 @@ const CapacityPlanner = () => {
       passNumber++;
       
       // Stop if no progress OR too many failures (safety for long-delay scenarios)
-      if (batchesAddedInPass === 0 || failuresInPass > 50000) {
+      if ((batchesAddedInPass === 0 && passNumber > 3) || failuresInPass > 100000) {
         console.log('Stopping - capacity saturated or excessive failures');
         break;
       }
@@ -276,7 +279,61 @@ const CapacityPlanner = () => {
       contractHoursPerFTE,
       availability: qaAvail
     });
-    
+
+    // ------ UTILIZATION METRICS (all as 0–1 numbers) ------
+
+    // BSCs
+    const bscUsedHours = schedule.reduce((s, p) => s + (p.endHour - p.startHour), 0);
+    const bscUtil = (totalBSCs > 0 && durationHours > 0)
+      ? bscUsedHours / (totalBSCs * durationHours)
+      : 0;
+
+    // Incubators (count unique integer hours only, within horizon)
+    const co2IncCount = incubatorUsage['CO2']?.length ?? 0;
+    const lowO2IncCount = incubatorUsage['Low Oxygen']?.length ?? 0;
+
+    let co2UsedHours = 0, lowO2UsedHours = 0;
+    for (const [type, incs] of Object.entries(incubatorUsage)) {
+      for (const inc of incs) {
+        const used = Object.keys(inc).map(k => +k).filter(h => h >= 0 && h < durationHours).length;
+        if (type === 'CO2') co2UsedHours += used; else if (type === 'Low Oxygen') lowO2UsedHours += used;
+      }
+    }
+    const co2Util = (co2IncCount > 0 && durationHours > 0) ? co2UsedHours / (co2IncCount * durationHours) : 0;
+    const lowO2Util = (lowO2IncCount > 0 && durationHours > 0) ? lowO2UsedHours / (lowO2IncCount * durationHours) : 0;
+
+    // --- derive total available operator hours per FTE per year ---
+    const hoursPerWeek = 40;                           // or pull from config
+    const weeksPerYear = 52;
+    const effectiveHoursPerFTE =
+      hoursPerWeek * weeksPerYear * workforceConfig.mfgAvailability;  // e.g. 40*52*0.85 = 1768 hrs/FTE/year
+
+    // --- total labor hours used by the schedule ---
+    const mfgHoursUsed = hourlyMfgUsed.reduce((a, b) => a + b, 0);
+
+
+    // --- utilization of your existing workforce ---
+    const mfgUtil =
+      workforceConfig.mfgOperators > 0
+        ? (mfgFTERequired / workforceConfig.mfgOperators)
+        : 0;
+
+    // Pick bottleneck by highest numeric utilization (all 0–1 now)
+    const utilArray = [bscUtil, co2Util, lowO2Util];
+    const labels = ['BSCs (Cabinets)', 'CO₂ Incubators', 'Low-O₂ Incubators'];
+    const idxMax = utilArray.indexOf(Math.max(...utilArray));
+    const bottleneck = labels[idxMax];
+
+    // Save raw numbers; format in UI
+    const utilizationMetrics = {
+      bscUtilization: (bscUtil * 100).toFixed(1),
+      co2Utilization: (co2Util * 100).toFixed(1),
+      lowO2Utilization: (lowO2Util * 100).toFixed(1),
+      bottleneck
+    };
+
+    // (include utilizationMetrics in your existing return payload)
+        
     console.log('\n=== UNCONSTRAINED RESULTS ===');
     console.log(`Total Batches: ${totalBatches}`);
     console.log(`Monthly Average: ${Math.round(totalBatches / simParams.durationMonths)}`);
@@ -287,18 +344,17 @@ const CapacityPlanner = () => {
     console.log(`Hiring (MFG): ~${mfgFTERequired} FTE`);
     console.log(`Hiring (QA):  ~${qaFTERequired} FTE`);
     console.log('==============================\n');
-    
+    console.log('Example CO2 incubator hour values:', incubatorUsage['CO2'][0]);
+  
+
     
     return {
       schedule,
       monthlyCapacity,
       totalCapacity: totalBatches,
       batchesScheduled: totalBatches,
-      utilizationMetrics: {
-        mfgUtilization: ((avgMfgStaff / mfgAvailablePerHour) * 100).toFixed(1),
-        qaUtilization: ((avgQaStaff / qaAvailablePerHour) * 100).toFixed(1),
-        bscUtilization: ((schedule.length * 3) / (totalBSCs * durationHours) * 100).toFixed(1),
-      },
+      qaUtilization: ((avgQaStaff / qaAvailablePerHour) * 100).toFixed(1),
+      utilizationMetrics,
       staffRequirements: {
         peakMfgStaff: Math.ceil(peakMfgStaff),
         peakQaStaff: Math.ceil(peakQaStaff),
@@ -327,86 +383,93 @@ const CapacityPlanner = () => {
     
     // Check if ANY BSC is available within reasonable time
     const earliestBSC = Math.min(...bscAvailability);
-    if (!isFinite(earliestBSC)) return null; // safety: no valid BSC time found
+    if (!isFinite(earliestBSC)) return {skip : true}; // safety: no valid BSC time found
 
     // Prevent runaway scheduling: skip instead of aborting everything
     if (earliestBSC > startHour + maxDelayHours) {
-      return null; // All BSCs booked too far ahead
+      return { skip:true }; // All BSCs booked too far ahead
     }
     
     // Schedule Stage 1 processes
     const stage1Processes = processTable.filter(p => p.stage === 1);
     let lastStage1IncubationEnd = startHour;
+    let lastStage1ProcessEnd = startHour;   // 🆕 added line
     
     for (const process of stage1Processes) {
       const intendedStart = startHour + (process.dayOffset * 24);
       
       // Find ANY available BSC across all suites
-      let bestBSC = -1;
-      let bestStartTime = Infinity;
-      
-      for (let i = 0; i < bscAvailability.length; i++) {
-        if (bscAvailability[i] <= intendedStart) {
-          bestBSC = i;
-          bestStartTime = intendedStart;
-          break;
-        } else if (bscAvailability[i] < bestStartTime) {
+     // --- Force assignment to earliest available BSC (no skip if all booked) ---
+      let bestBSC = 0;
+      let bestStartTime = bscAvailability[0];
+
+      for (let i = 1; i < bscAvailability.length; i++) {
+        if (bscAvailability[i] < bestStartTime) {
           bestBSC = i;
           bestStartTime = bscAvailability[i];
         }
       }
-      
-      if (bestBSC === -1 || bestStartTime > intendedStart + maxDelayHours) {
-        return null; // Can't schedule this process
-      }
+
+      // Always use earliest BSC; ignore intendedStart delay for unconstrained runs
+      if (!isFinite(bestStartTime)) return { skip: true };
       
       const processEndHour = bestStartTime + process.hours;
       const incubationEndHour = processEndHour + process.incubationDuration;
+
+      // 🆕 update tracker for process end
+      lastStage1ProcessEnd = Math.max(lastStage1ProcessEnd, processEndHour);  
       
-      // Check incubator availability
+     // Check incubator availability (Stage 1)
       let incubatorIndex = -1;
       let actualIncubationEnd = incubationEndHour;
-      
+
       if (process.incubatorType !== '-') {
         const incubators = incubatorUsage[process.incubatorType];
-        
-        // Try to find available incubator
+
+        // 🔹 Try immediate availability
         for (let i = 0; i < incubators.length; i++) {
           let available = true;
-          for (let hour = processEndHour; hour < incubationEndHour; hour++) {
-            if (incubators[i][hour] && incubators[i][hour] >= incubatorConfig.patientsPerIncubator) {
+          for (let hour = Math.floor(processEndHour); hour < Math.ceil(incubationEndHour); hour++) {
+            if (incubators[i][hour]) {  // occupied
               available = false;
               break;
             }
           }
-          
+
           if (available) {
             incubatorIndex = i;
-            // Reserve incubator
-            for (let hour = processEndHour; hour < incubationEndHour; hour++) {
-              incubators[i][hour] = (incubators[i][hour] || 0) + 1;
+
+            // 🔹 Reserve incubator hours (flag, not increment)
+            const startH = Math.floor(processEndHour);
+            const endH = Math.ceil(incubationEndHour);
+            for (let h = startH; h < Math.min(endH, durationHours); h++) {
+              incubators[i][h] = 1;
             }
-            break;
+
+            break; // done assigning
           }
         }
-        
-        // If no incubator immediately available, find next available
+
+        // 🔹 If none free immediately, find next available slot
         if (incubatorIndex === -1) {
           let earliestAvailable = Infinity;
           let bestIncubator = -1;
-          
+
           for (let i = 0; i < incubators.length; i++) {
-            for (let searchStart = processEndHour; searchStart < processEndHour + 240; searchStart++) {
+            for (let searchStart = Math.floor(processEndHour);
+              searchStart < processEndHour + 240;
+              searchStart++) {
+
               let canFit = true;
               const searchEnd = searchStart + process.incubationDuration;
-              
+
               for (let h = searchStart; h < searchEnd; h++) {
-                if (incubators[i][h] && incubators[i][h] >= incubatorConfig.patientsPerIncubator) {
+                if (incubators[i][Math.floor(h)]) {
                   canFit = false;
                   break;
                 }
               }
-              
+
               if (canFit && searchStart < earliestAvailable) {
                 earliestAvailable = searchStart;
                 bestIncubator = i;
@@ -415,15 +478,19 @@ const CapacityPlanner = () => {
               }
             }
           }
-          
+
           if (bestIncubator !== -1) {
             incubatorIndex = bestIncubator;
-            // Reserve the delayed incubator slot
-            for (let h = earliestAvailable; h < actualIncubationEnd; h++) {
-              incubators[bestIncubator][h] = (incubators[bestIncubator][h] || 0) + 1;
+
+            // 🔹 Reserve delayed incubator hours
+            const startH = Math.floor(earliestAvailable);
+            const endH = Math.ceil(actualIncubationEnd);
+            for (let h = startH; h < Math.min(endH, durationHours); h++) {
+              incubators[bestIncubator][h] = 1;
             }
+
           } else {
-            return null; // No incubator available
+            return { skip: true }; // no incubator available at all
           }
         }
       }
@@ -455,7 +522,7 @@ const CapacityPlanner = () => {
     }
     
     // Schedule Stage 2 processes
-    const stage2Start = lastStage1IncubationEnd + (facilityConfig.stageGapDays * 24);
+    const stage2Start = lastStage1ProcessEnd + (facilityConfig.stageGapDays * 24);
     const stage2Processes = processTable.filter(p => p.stage === 2);
     let batchCompletionHour = stage2Start;
     
@@ -463,70 +530,73 @@ const CapacityPlanner = () => {
       const intendedStart = stage2Start + (process.dayOffset * 24);
       
       // Find ANY available BSC
-      let bestBSC = -1;
-      let bestStartTime = Infinity;
-      
-      for (let i = 0; i < bscAvailability.length; i++) {
-        if (bscAvailability[i] <= intendedStart) {
-          bestBSC = i;
-          bestStartTime = intendedStart;
-          break;
-        } else if (bscAvailability[i] < bestStartTime) {
+      // --- Force assignment to earliest available BSC (no skip if all booked) ---
+      let bestBSC = 0;
+      let bestStartTime = bscAvailability[0];
+
+      for (let i = 1; i < bscAvailability.length; i++) {
+        if (bscAvailability[i] < bestStartTime) {
           bestBSC = i;
           bestStartTime = bscAvailability[i];
         }
       }
-      
-      if (bestBSC === -1 || bestStartTime > intendedStart + maxDelayHours) {
-        return null;
-      }
+
+      if (!isFinite(bestStartTime)) return { skip: true };
       
       const processEndHour = bestStartTime + process.hours;
       const incubationEndHour = processEndHour + process.incubationDuration;
       
-      // Handle incubators (same as Stage 1)
+      // Check incubator availability (Stage 2)
       let incubatorIndex = -1;
       let actualIncubationEnd = incubationEndHour;
-      
+
       if (process.incubatorType !== '-') {
         const incubators = incubatorUsage[process.incubatorType];
-        
-        // Try immediate availability
+
+        // 🔹 Try immediate availability
         for (let i = 0; i < incubators.length; i++) {
           let available = true;
-          for (let hour = processEndHour; hour < incubationEndHour; hour++) {
-            if (incubators[i][hour] && incubators[i][hour] >= incubatorConfig.patientsPerIncubator) {
+          for (let hour = Math.floor(processEndHour); hour < Math.ceil(incubationEndHour); hour++) {
+            if (incubators[i][hour]) {  // occupied
               available = false;
               break;
             }
           }
-          
+
           if (available) {
             incubatorIndex = i;
-            for (let hour = processEndHour; hour < incubationEndHour; hour++) {
-              incubators[i][hour] = (incubators[i][hour] || 0) + 1;
+
+            // 🔹 Reserve incubator hours (flag, not increment)
+            const startH = Math.floor(processEndHour);
+            const endH = Math.ceil(incubationEndHour);
+            for (let h = startH; h < Math.min(endH, durationHours); h++) {
+              incubators[i][h] = 1;
             }
-            break;
+
+            break; // done assigning
           }
         }
-        
-        // Find next available if needed
+
+        // 🔹 If none free immediately, find next available slot
         if (incubatorIndex === -1) {
           let earliestAvailable = Infinity;
           let bestIncubator = -1;
-          
+
           for (let i = 0; i < incubators.length; i++) {
-            for (let searchStart = processEndHour; searchStart < processEndHour + 720; searchStart++) {
+            for (let searchStart = Math.floor(processEndHour);
+              searchStart < processEndHour + 240;
+              searchStart++) {
+
               let canFit = true;
               const searchEnd = searchStart + process.incubationDuration;
-              
+
               for (let h = searchStart; h < searchEnd; h++) {
-                if (incubators[i][h] && incubators[i][h] >= incubatorConfig.patientsPerIncubator) {
+                if (incubators[i][Math.floor(h)]) {
                   canFit = false;
                   break;
                 }
               }
-              
+
               if (canFit && searchStart < earliestAvailable) {
                 earliestAvailable = searchStart;
                 bestIncubator = i;
@@ -535,14 +605,19 @@ const CapacityPlanner = () => {
               }
             }
           }
-          
+
           if (bestIncubator !== -1) {
             incubatorIndex = bestIncubator;
-            for (let h = earliestAvailable; h < actualIncubationEnd; h++) {
-              incubators[bestIncubator][h] = (incubators[bestIncubator][h] || 0) + 1;
+
+            // 🔹 Reserve delayed incubator hours
+            const startH = Math.floor(earliestAvailable);
+            const endH = Math.ceil(actualIncubationEnd);
+            for (let h = startH; h < Math.min(endH, durationHours); h++) {
+              incubators[bestIncubator][h] = 1;
             }
+
           } else {
-            return null;
+            return { skip: true }; // no incubator available at all
           }
         }
       }
@@ -1858,7 +1933,10 @@ const CapacityPlanner = () => {
             >
               <div className="flex items-center space-x-2">
                 <Calendar className="w-4 h-4" />
-                <span>Unconstrained Capacity</span>
+                <div className="flex flex-col leading-tight">
+                  <span>Unconstrained Capacity</span>
+                  <span className="text-xs text-gray-500">Area & Equipment Only</span>
+                </div>
               </div>
               {activeTab === 'unconstrained' && (
                 <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600"></div>
@@ -1874,7 +1952,10 @@ const CapacityPlanner = () => {
             >
               <div className="flex items-center space-x-2">
                 <Users className="w-4 h-4" />
-                <span>Constrained Capacity</span>
+                <div className="flex flex-col leading-tight">
+                  <span>Constrained Capacity</span>
+                  <span className="text-xs text-gray-500">Staff, Schedule, Equipment & Area</span>
+                </div>
               </div>
               {activeTab === 'constrained' && (
                 <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600"></div>
@@ -2366,7 +2447,7 @@ const CapacityPlanner = () => {
             {/* KPI Cards - Tableau Style */}
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
               <div className="bg-white rounded shadow border border-gray-200 p-4">
-                <div className="text-xs font-medium text-gray-500 mb-1">Total Capacity</div>
+                <div className="text-xs font-medium text-gray-500 mb-1">Total Unconstrained Capacity 24/7</div>
                 <div className="text-3xl font-bold text-blue-600">{calculationResults.totalCapacity}</div>
                 <div className="text-xs text-gray-500 mt-1">batches over {simParams.durationMonths} months</div>
               </div>
@@ -2384,15 +2465,15 @@ const CapacityPlanner = () => {
                 <div className="text-3xl font-bold text-purple-600">{calculationResults.batchesScheduled}</div>
                 <div className="text-xs text-gray-500 mt-1">successfully placed</div>
               </div>
-              
               {calculationResults.utilizationMetrics && (
                 <div className="bg-white rounded shadow border border-gray-200 p-4">
-                  <div className="text-xs font-medium text-gray-500 mb-1">MFG Utilization</div>
-                  <div className="text-3xl font-bold text-orange-600">{calculationResults.utilizationMetrics.mfgUtilization}%</div>
-                  <div className="text-xs text-gray-500 mt-1">of available capacity</div>
+                  <div className="text-xs font-medium text-gray-500 mb-1">Current Bottleneck</div>
+                  <div className="text-2xl font-bold text-red-600">
+                    {calculationResults.utilizationMetrics.bottleneck}
+                  </div>
+                  <div className="text-xs text-gray-500 mt-1">Most constrained resource</div>
                 </div>
               )}
-      
               {calculationResults.utilizationMetrics && (
                 <div className="bg-white rounded shadow border border-gray-200 p-4">
                   <div className="text-xs font-medium text-gray-500 mb-1">BSC Utilization</div>
@@ -2402,6 +2483,26 @@ const CapacityPlanner = () => {
                   <div className="text-xs text-gray-500 mt-1">of total cabinet hours</div>
                 </div>
               )}
+              {calculationResults.utilizationMetrics && (
+                <div className="bg-white rounded shadow border border-gray-200 p-4">
+                  <div className="text-xs font-medium text-gray-500 mb-1">CO₂ Incubator Utilization</div>
+                  <div className="text-3xl font-bold text-green-600">
+                    {Math.round(calculationResults.utilizationMetrics.co2Utilization)}%
+                  </div>
+                  <div className="text-xs text-gray-500 mt-1">of total CO₂ incubator hours</div>
+                </div>
+              )}
+
+              {calculationResults.utilizationMetrics && (
+                <div className="bg-white rounded shadow border border-gray-200 p-4">
+                  <div className="text-xs font-medium text-gray-500 mb-1">Low-O₂ Incubator Utilization</div>
+                  <div className="text-3xl font-bold text-teal-600">
+                    {Math.round(calculationResults.utilizationMetrics.lowO2Utilization)}%
+                  </div>
+                  <div className="text-xs text-gray-500 mt-1">of total Low-O₂ incubator hours</div>
+                </div>
+              )}
+      
             </div>
             
             {/* Staff Requirements for Unconstrained Mode */}
@@ -2441,14 +2542,14 @@ const CapacityPlanner = () => {
                           <div className="text-2xl font-bold text-indigo-600">
                             {calculationResults.hiringRequirements.mfgFTE}
                           </div>
-                          <div className="text-xs text-gray-500">Full-Time Equivalents</div>
+                          <div className="text-xs text-gray-500">Minimum Full-Time Equivalents</div>
                         </div>
                         <div>
                           <div className="text-xs font-medium text-gray-500 mb-1">QA FTE Required - 8 hrs Shifts / 85% Availability</div>
                           <div className="text-2xl font-bold text-indigo-500">
                             {calculationResults.hiringRequirements.qaFTE}
                           </div>
-                          <div className="text-xs text-gray-500">Full-Time Equivalents</div>
+                          <div className="text-xs text-gray-500">Minimum Full-Time Equivalents</div>
                         </div>
                       </>
                     )}

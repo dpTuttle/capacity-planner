@@ -4,15 +4,15 @@ import { Download, Play, Settings, AlertCircle, Calendar, Users, Package } from 
 const CapacityPlanner = () => {
   // Process Table State
   const [processTable, setProcessTable] = useState([
-    { name: 'Isolation', dayOffset: 0, hours: 3, mfgPeople: 4, qaStaff: 1, vesselSize: 'T-25', incubatorType: 'CO2', incubationDuration: 72, stage: 1 },
-    { name: 'P0 Feed', dayOffset: 3, hours: 2, mfgPeople: 3, qaStaff: 1, vesselSize: 'T-25', incubatorType: 'CO2', incubationDuration: 48, stage: 1 },
-    { name: 'P0 Passage', dayOffset: 5, hours: 3, mfgPeople: 3, qaStaff: 1, vesselSize: 'CS1', incubatorType: 'CO2', incubationDuration: 96, stage: 1 },
-    { name: 'P1 Passage', dayOffset: 9, hours: 3, mfgPeople: 4, qaStaff: 1, vesselSize: 'CS5', incubatorType: 'CO2', incubationDuration: 48, stage: 1 },
-    { name: 'P2 Feed', dayOffset: 11, hours: 2, mfgPeople: 3, qaStaff: 1, vesselSize: 'CS5', incubatorType: 'CO2', incubationDuration: 48, stage: 1 },
-    { name: 'P2 Freeze', dayOffset: 13, hours: 5, mfgPeople: 4, qaStaff: 1, vesselSize: '-', incubatorType: '-', incubationDuration: 0, stage: 1 },
-    { name: 'P2 Thaw', dayOffset: 0, hours: 3, mfgPeople: 4, qaStaff: 1, vesselSize: 'CS10', incubatorType: 'CO2', incubationDuration: 96, stage: 2 },
-    { name: 'P3 Move', dayOffset: 4, hours: 3, mfgPeople: 4, qaStaff: 1, vesselSize: 'CS10', incubatorType: 'Low Oxygen', incubationDuration: 24, stage: 2 },
-    { name: 'Harvest', dayOffset: 5, hours: 12, mfgPeople: 5, qaStaff: 1, vesselSize: '-', incubatorType: '-', incubationDuration: 0, stage: 2 }
+    { name: 'Isolation', dayOffset: 0, hours: 3, mfgPeople: 4, qaStaff: 1, vesselSize: 'T-25', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 72, stage: 1 },
+    { name: 'P0 Feed', dayOffset: 3, hours: 2, mfgPeople: 3, qaStaff: 1, vesselSize: 'T-25', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 48, stage: 1 },
+    { name: 'P0 Passage', dayOffset: 5, hours: 3, mfgPeople: 3, qaStaff: 1, vesselSize: 'CS1', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 96, stage: 1 },
+    { name: 'P1 Passage', dayOffset: 9, hours: 3, mfgPeople: 4, qaStaff: 1, vesselSize: 'CS5', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 48, stage: 1 },
+    { name: 'P2 Feed', dayOffset: 11, hours: 2, mfgPeople: 3, qaStaff: 1, vesselSize: 'CS5', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 48, stage: 1 },
+    { name: 'P2 Freeze', dayOffset: 13, hours: 5, mfgPeople: 4, qaStaff: 1, vesselSize: '-', vesselQty: 1, incubatorType: '-', incubationDuration: 0, stage: 1 },
+    { name: 'P2 Thaw', dayOffset: 0, hours: 3, mfgPeople: 4, qaStaff: 1, vesselSize: 'CS10', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 96, stage: 2 },
+    { name: 'P3 Move', dayOffset: 4, hours: 3, mfgPeople: 4, qaStaff: 1, vesselSize: 'CS10', vesselQty: 1,incubatorType: 'Low Oxygen', incubationDuration: 24, stage: 2 },
+    { name: 'Harvest', dayOffset: 5, hours: 12, mfgPeople: 5, qaStaff: 1, vesselSize: '-', vesselQty: 1, incubatorType: '-', incubationDuration: 0, stage: 2 }
   ]);
 
   // Facility Configuration - Suite Level
@@ -96,6 +96,46 @@ const CapacityPlanner = () => {
   const updateSuite = (id, field, value) => {
     setSuites(suites.map(s => s.id === id ? { ...s, [field]: value } : s));
   };
+
+  // ------------------- INCUBATOR LOGIC HELPERS -------------------
+
+function getIncubatorCapacityForVessel(incubatorConfig, incubatorType, vesselType) {
+  const capacityMap = incubatorType === 'CO2'
+    ? incubatorConfig.co2Capacity
+    : incubatorConfig.lowOxygenCapacity;
+
+  // Default to 1 if vessel type missing or invalid
+  return (capacityMap && capacityMap[vesselType]) ? capacityMap[vesselType] : 1;
+}
+
+function canFitInIncubator(incubator, start, end) {
+  for (let h = Math.floor(start); h < Math.ceil(end); h++) {
+    if (incubator[h]) return false;
+  }
+  return true;
+}
+
+function reserveIncubatorHours(incubator, start, end) {
+  for (let h = Math.floor(start); h < Math.ceil(end); h++) {
+    incubator[h] = 1;
+  }
+}
+
+function findAvailableIncubators(incubators, start, end, countNeeded) {
+  const chosen = [];
+  for (let i = 0; i < incubators.length && chosen.length < countNeeded; i++) {
+    if (canFitInIncubator(incubators[i], start, end)) {
+      chosen.push(i);
+    }
+  }
+  return (chosen.length >= countNeeded) ? chosen : null;
+}
+
+function reserveIncubatorWindow(inc, start, end) {
+  for (let h = Math.floor(start); h < Math.ceil(end); h++) {
+    inc[h] = (inc[h] || 0) + 1;
+  }
+}
 
   // FTE coverage calculator
   const ftesRequired = ({
@@ -344,7 +384,7 @@ const CapacityPlanner = () => {
     console.log(`Hiring (MFG): ~${mfgFTERequired} FTE`);
     console.log(`Hiring (QA):  ~${qaFTERequired} FTE`);
     console.log('==============================\n');
-    console.log('Example CO2 incubator hour values:', incubatorUsage['CO2'][0]);
+   // console.log('Example CO2 incubator hour values:', incubatorUsage['CO2'][0]);
   
 
     
@@ -419,80 +459,42 @@ const CapacityPlanner = () => {
       // 🆕 update tracker for process end
       lastStage1ProcessEnd = Math.max(lastStage1ProcessEnd, processEndHour);  
       
-     // Check incubator availability (Stage 1)
+      // ---- INCUBATOR ASSIGNMENT (Stage 1) ----
       let incubatorIndex = -1;
       let actualIncubationEnd = incubationEndHour;
 
       if (process.incubatorType !== '-') {
-        const incubators = incubatorUsage[process.incubatorType];
+        const incType = process.incubatorType;
+        const incubators = incubatorUsage[incType];
 
-        // 🔹 Try immediate availability
-        for (let i = 0; i < incubators.length; i++) {
-          let available = true;
-          for (let hour = Math.floor(processEndHour); hour < Math.ceil(incubationEndHour); hour++) {
-            if (incubators[i][hour]) {  // occupied
-              available = false;
+        const vesselType = process.vesselSize ?? '-';
+        const vesselQty = Number(process.vesselQty ?? 1);
+
+        const capacityPerInc = getIncubatorCapacityForVessel(incubatorConfig, incType, vesselType);
+        const incubatorsNeeded = Math.max(1, Math.ceil(vesselQty / Math.max(1, capacityPerInc)));
+
+        const intendedStart = processEndHour;
+        const intendedEnd = incubationEndHour;
+
+        let chosen = findAvailableIncubators(incubators, intendedStart, intendedEnd, incubatorsNeeded);
+
+        if (!chosen) {
+          const maxDelay = facilityConfig.maxDelayDays * 24;
+          const dur = intendedEnd - intendedStart;
+          for (let delay = 1; delay <= maxDelay; delay++) {
+            chosen = findAvailableIncubators(incubators, intendedStart + delay, intendedStart + delay + dur, incubatorsNeeded);
+            if (chosen) {
+              actualIncubationEnd = intendedStart + delay + dur;
+              for (const idx of chosen) reserveIncubatorWindow(incubators[idx], intendedStart + delay, intendedStart + delay + dur);
               break;
             }
           }
-
-          if (available) {
-            incubatorIndex = i;
-
-            // 🔹 Reserve incubator hours (flag, not increment)
-            const startH = Math.floor(processEndHour);
-            const endH = Math.ceil(incubationEndHour);
-            for (let h = startH; h < Math.min(endH, durationHours); h++) {
-              incubators[i][h] = 1;
-            }
-
-            break; // done assigning
-          }
+          if (!chosen) return { skip: true };
+        } else {
+          for (const idx of chosen) reserveIncubatorWindow(incubators[idx], intendedStart, intendedEnd);
         }
 
-        // 🔹 If none free immediately, find next available slot
-        if (incubatorIndex === -1) {
-          let earliestAvailable = Infinity;
-          let bestIncubator = -1;
-
-          for (let i = 0; i < incubators.length; i++) {
-            for (let searchStart = Math.floor(processEndHour);
-              searchStart < processEndHour + 240;
-              searchStart++) {
-
-              let canFit = true;
-              const searchEnd = searchStart + process.incubationDuration;
-
-              for (let h = searchStart; h < searchEnd; h++) {
-                if (incubators[i][Math.floor(h)]) {
-                  canFit = false;
-                  break;
-                }
-              }
-
-              if (canFit && searchStart < earliestAvailable) {
-                earliestAvailable = searchStart;
-                bestIncubator = i;
-                actualIncubationEnd = searchStart + process.incubationDuration;
-                break;
-              }
-            }
-          }
-
-          if (bestIncubator !== -1) {
-            incubatorIndex = bestIncubator;
-
-            // 🔹 Reserve delayed incubator hours
-            const startH = Math.floor(earliestAvailable);
-            const endH = Math.ceil(actualIncubationEnd);
-            for (let h = startH; h < Math.min(endH, durationHours); h++) {
-              incubators[bestIncubator][h] = 1;
-            }
-
-          } else {
-            return { skip: true }; // no incubator available at all
-          }
-        }
+        incubatorIndex = chosen[0]; // for legacy fields
       }
       
       // Update BSC availability - only for process time + cleaning
@@ -546,80 +548,42 @@ const CapacityPlanner = () => {
       const processEndHour = bestStartTime + process.hours;
       const incubationEndHour = processEndHour + process.incubationDuration;
       
-      // Check incubator availability (Stage 2)
+      // ----- Incubator reservation (Stage 2) -----
       let incubatorIndex = -1;
       let actualIncubationEnd = incubationEndHour;
 
       if (process.incubatorType !== '-') {
-        const incubators = incubatorUsage[process.incubatorType];
+        const incType = process.incubatorType;
+        const incubators = incubatorUsage[incType];
 
-        // 🔹 Try immediate availability
-        for (let i = 0; i < incubators.length; i++) {
-          let available = true;
-          for (let hour = Math.floor(processEndHour); hour < Math.ceil(incubationEndHour); hour++) {
-            if (incubators[i][hour]) {  // occupied
-              available = false;
+        const vesselType = process.vesselSize ?? '-';
+        const vesselQty = Number(process.vesselQty ?? 1);
+
+        const capacityPerInc = getIncubatorCapacityForVessel(incubatorConfig, incType, vesselType);
+        const incubatorsNeeded = Math.max(1, Math.ceil(vesselQty / Math.max(1, capacityPerInc)));
+
+        const intendedStart = processEndHour;
+        const intendedEnd = incubationEndHour;
+
+        let chosen = findAvailableIncubators(incubators, intendedStart, intendedEnd, incubatorsNeeded);
+
+        if (!chosen) {
+          const maxDelay = facilityConfig.maxDelayDays * 24;
+          const dur = intendedEnd - intendedStart;
+          for (let delay = 1; delay <= maxDelay; delay++) {
+            chosen = findAvailableIncubators(incubators, intendedStart + delay, intendedStart + delay + dur, incubatorsNeeded);
+            if (chosen) {
+              actualIncubationEnd = intendedStart + delay + dur;
+              for (const idx of chosen) reserveIncubatorWindow(incubators[idx], intendedStart + delay, intendedStart + delay + dur);
               break;
             }
           }
-
-          if (available) {
-            incubatorIndex = i;
-
-            // 🔹 Reserve incubator hours (flag, not increment)
-            const startH = Math.floor(processEndHour);
-            const endH = Math.ceil(incubationEndHour);
-            for (let h = startH; h < Math.min(endH, durationHours); h++) {
-              incubators[i][h] = 1;
-            }
-
-            break; // done assigning
-          }
+          if (!chosen) return { skip: true };
+        } else {
+          for (const idx of chosen) reserveIncubatorWindow(incubators[idx], intendedStart, intendedEnd);
         }
 
-        // 🔹 If none free immediately, find next available slot
-        if (incubatorIndex === -1) {
-          let earliestAvailable = Infinity;
-          let bestIncubator = -1;
-
-          for (let i = 0; i < incubators.length; i++) {
-            for (let searchStart = Math.floor(processEndHour);
-              searchStart < processEndHour + 240;
-              searchStart++) {
-
-              let canFit = true;
-              const searchEnd = searchStart + process.incubationDuration;
-
-              for (let h = searchStart; h < searchEnd; h++) {
-                if (incubators[i][Math.floor(h)]) {
-                  canFit = false;
-                  break;
-                }
-              }
-
-              if (canFit && searchStart < earliestAvailable) {
-                earliestAvailable = searchStart;
-                bestIncubator = i;
-                actualIncubationEnd = searchStart + process.incubationDuration;
-                break;
-              }
-            }
-          }
-
-          if (bestIncubator !== -1) {
-            incubatorIndex = bestIncubator;
-
-            // 🔹 Reserve delayed incubator hours
-            const startH = Math.floor(earliestAvailable);
-            const endH = Math.ceil(actualIncubationEnd);
-            for (let h = startH; h < Math.min(endH, durationHours); h++) {
-              incubators[bestIncubator][h] = 1;
-            }
-
-          } else {
-            return { skip: true }; // no incubator available at all
-          }
-        }
+        incubatorIndex = chosen[0]; // for legacy fields
       }
       
       // Update BSC availability
@@ -690,7 +654,7 @@ const CapacityPlanner = () => {
       // For 2 BSCs: try every 24 hours
       // For 6 BSCs: try every 8 hours
       // For 12 BSCs: try every 4 hours
-      const hoursPerAttempt = .5;
+      const hoursPerAttempt = 1;
       
       console.log(`  Suite has ${bscCount} BSCs, attempting batch every ${hoursPerAttempt} hours`);
       
@@ -1136,65 +1100,42 @@ const CapacityPlanner = () => {
       const incubationEndHour = processEndHour + process.incubationDuration;
       
       // Handle incubators (same logic as Stage 1)
-      let incubatorIndex = -1;
-      let actualIncubationEnd = incubationEndHour;
-      
-      if (process.incubatorType !== '-') {
-        const incubators = incubatorUsage[process.incubatorType];
-        
-        for (let i = 0; i < incubators.length; i++) {
-          let available = true;
-          for (let hour = processEndHour; hour < incubationEndHour; hour++) {
-            if (incubators[i][hour] && incubators[i][hour] >= incubatorConfig.patientsPerIncubator) {
-              available = false;
-              break;
-            }
-          }
-          
-          if (available) {
-            incubatorIndex = i;
-            for (let hour = processEndHour; hour < incubationEndHour; hour++) {
-              incubators[i][hour] = (incubators[i][hour] || 0) + 1;
-            }
-            break;
-          }
-        }
-        
-        if (incubatorIndex === -1) {
-          let earliestAvailable = Infinity;
-          let bestIncubator = -1;
-          
-          for (let i = 0; i < incubators.length; i++) {
-            for (let searchStart = processEndHour; searchStart < processEndHour + 720; searchStart++) {
-              let canFit = true;
-              const searchEnd = searchStart + process.incubationDuration;
-              
-              for (let h = searchStart; h < searchEnd; h++) {
-                if (incubators[i][h] && incubators[i][h] >= incubatorConfig.patientsPerIncubator) {
-                  canFit = false;
-                  break;
-                }
-              }
-              
-              if (canFit && searchStart < earliestAvailable) {
-                earliestAvailable = searchStart;
-                bestIncubator = i;
-                actualIncubationEnd = searchStart + process.incubationDuration;
-                break;
-              }
-            }
-          }
-          
-          if (bestIncubator !== -1) {
-            incubatorIndex = bestIncubator;
-            for (let h = earliestAvailable; h < actualIncubationEnd; h++) {
-              incubators[bestIncubator][h] = (incubators[bestIncubator][h] || 0) + 1;
-            }
-          } else {
-            return null;
-          }
-        }
+let incubatorIndex = -1;
+let actualIncubationEnd = incubationEndHour;
+
+if (process.incubatorType !== '-') {
+  const incType = process.incubatorType;
+  const incubators = incubatorUsage[incType];
+
+  const vesselType = process.vesselSize ?? '-';
+  const vesselQty  = Number(process.vesselQty ?? 1);
+
+  const capacityPerInc   = getIncubatorCapacityForVessel(incubatorConfig, incType, vesselType);
+  const incubatorsNeeded = Math.max(1, Math.ceil(vesselQty / Math.max(1, capacityPerInc)));
+
+  const intendedStart = processEndHour;
+  const intendedEnd   = incubationEndHour;
+
+  let chosen = findAvailableIncubators(incubators, intendedStart, intendedEnd, incubatorsNeeded);
+
+  if (!chosen) {
+    const maxDelay = facilityConfig.maxDelayDays * 24;
+    const dur = intendedEnd - intendedStart;
+    for (let delay = 1; delay <= maxDelay; delay++) {
+      chosen = findAvailableIncubators(incubators, intendedStart + delay, intendedStart + delay + dur, incubatorsNeeded);
+      if (chosen) {
+        actualIncubationEnd = intendedStart + delay + dur;
+        for (const idx of chosen) reserveIncubatorWindow(incubators[idx], intendedStart + delay, intendedStart + delay + dur);
+        break;
       }
+    }
+    if (!chosen) return { skip: true };
+  } else {
+    for (const idx of chosen) reserveIncubatorWindow(incubators[idx], intendedStart, intendedEnd);
+  }
+
+  incubatorIndex = chosen[0]; // for legacy fields
+}
       
       // Update BSC availability
       bscAvailability[bestBSC] = processEndHour + facilityConfig.cleaningTime;
@@ -2336,6 +2277,7 @@ const CapacityPlanner = () => {
                       <th className="px-3 py-2 text-left font-semibold text-gray-700">MFG</th>
                       <th className="px-3 py-2 text-left font-semibold text-gray-700">QA</th>
                       <th className="px-3 py-2 text-left font-semibold text-gray-700">Vessel</th>
+                      <th className="px-3 py-2 text-left font-semibold text-gray-700">Vessel Qty</th>
                       <th className="px-3 py-2 text-left font-semibold text-gray-700">Incubator</th>
                       <th className="px-3 py-2 text-left font-semibold text-gray-700">Incubation (hrs)</th>
                       <th className="px-3 py-2 text-left font-semibold text-gray-700">Stage</th>
@@ -2404,8 +2346,42 @@ const CapacityPlanner = () => {
                             className="w-14 px-2 py-0.5 border border-gray-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
                           />
                         </td>
-                        <td className="px-3 py-2 text-gray-600">{process.vesselSize}</td>
-                        <td className="px-3 py-2 text-gray-600">{process.incubatorType}</td>
+                        <td className="px-3 py-2">
+                          <input
+                            type="string"
+                            value={process.vesselSize}
+                            onChange={(e) => {
+                              const newTable = [...processTable];
+                              newTable[idx].vesselSize= parseInt(e.target.value) || 0;
+                              setProcessTable(newTable);
+                            }}
+                            className="w-14 px-2 py-0.5 border border-gray-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <input
+                            type="string"
+                            value={process.vesselQty}
+                            onChange={(e) => {
+                              const newTable = [...processTable];
+                              newTable[idx].vesselQty= parseInt(e.target.value) || 0;
+                              setProcessTable(newTable);
+                            }}
+                            className="w-14 px-2 py-0.5 border border-gray-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <input
+                            type="string"
+                            value={process.incubatorType}
+                            onChange={(e) => {
+                              const newTable = [...processTable];
+                              newTable[idx].incubatorType= parseInt(e.target.value) || 0;
+                              setProcessTable(newTable);
+                            }}
+                            className="w-14 px-2 py-0.5 border border-gray-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+                          />
+                        </td>    
                         <td className="px-3 py-2">
                           <input
                             type="number"

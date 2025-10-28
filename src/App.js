@@ -2105,6 +2105,24 @@ if (process.incubatorType !== '-') {
                     </div>
                   ))}
                 </div>
+                <div className="pt-2 border-t border-gray-200">
+                  <p className="text-xs font-medium text-gray-700 mb-2">Low O2 Capacity per Vessel:</p>
+                  {Object.entries(incubatorConfig.lowOxygenCapacity).map(([vessel, capacity]) => (
+                    <div key={vessel} className="flex items-center justify-between mb-1.5">
+                      <span className="text-xs text-gray-600">{vessel}:</span>
+                      <input
+                        type="number"
+                        min="1"
+                        value={capacity}
+                        onChange={(e) => setIncubatorConfig({
+                          ...incubatorConfig,
+                          lowOxygenCapacity: { ...incubatorConfig.lowOxygenCapacity, [vessel]: parseInt(e.target.value) }
+                        })}
+                        className="w-16 px-2 py-0.5 text-xs border border-gray-300 rounded focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
 

@@ -4,13 +4,13 @@ import { Download, Play, Settings, AlertCircle, Calendar, Users, Package } from 
 const CapacityPlanner = () => {
   // Process Table State
   const [processTable, setProcessTable] = useState([
-    { name: 'Isolation', dayOffset: 0, hours: 3, mfgPeople: 4, qaStaff: 1, vesselSize: 'T-25', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 72, stage: 1 },
-    { name: 'P0 Feed', dayOffset: 3, hours: 2, mfgPeople: 3, qaStaff: 1, vesselSize: 'T-25', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 48, stage: 1 },
-    { name: 'P0 Passage', dayOffset: 5, hours: 3, mfgPeople: 3, qaStaff: 1, vesselSize: 'CS1', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 96, stage: 1 },
-    { name: 'P1 Passage', dayOffset: 9, hours: 3, mfgPeople: 4, qaStaff: 1, vesselSize: 'CS5', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 48, stage: 1 },
-    { name: 'P2 Feed', dayOffset: 11, hours: 2, mfgPeople: 3, qaStaff: 1, vesselSize: 'CS5', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 48, stage: 1 },
-    { name: 'P2 Freeze', dayOffset: 13, hours: 5, mfgPeople: 4, qaStaff: 1, vesselSize: '-', vesselQty: 1, incubatorType: '-', incubationDuration: 0, stage: 1 },
-    { name: 'P2 Thaw', dayOffset: 0, hours: 3, mfgPeople: 4, qaStaff: 1, vesselSize: 'CS10', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 96, stage: 2 },
+    { name: 'Isolation', dayOffset: 0, hours: 3, mfgPeople: 5, qaStaff: 1, vesselSize: 'T-25', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 72, stage: 1 },
+    { name: 'P0 Feed', dayOffset: 3, hours: 2, mfgPeople: 4, qaStaff: 1, vesselSize: 'T-25', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 48, stage: 1 },
+    { name: 'P0 Passage', dayOffset: 5, hours: 3, mfgPeople: 4, qaStaff: 1, vesselSize: 'CS1', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 96, stage: 1 },
+    { name: 'P1 Passage', dayOffset: 9, hours: 3, mfgPeople: 5, qaStaff: 1, vesselSize: 'CS5', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 48, stage: 1 },
+    { name: 'P2 Feed', dayOffset: 11, hours: 2, mfgPeople: 4, qaStaff: 1, vesselSize: 'CS5', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 48, stage: 1 },
+    { name: 'P2 Freeze', dayOffset: 13, hours: 5, mfgPeople: 5, qaStaff: 1, vesselSize: '-', vesselQty: 1, incubatorType: '-', incubationDuration: 0, stage: 1 },
+    { name: 'P2 Thaw', dayOffset: 0, hours: 3, mfgPeople: 5, qaStaff: 1, vesselSize: 'CS10', vesselQty: 1, incubatorType: 'CO2', incubationDuration: 96, stage: 2 },
     { name: 'P3 Move', dayOffset: 4, hours: 3, mfgPeople: 4, qaStaff: 1, vesselSize: 'CS10', vesselQty: 1,incubatorType: 'Low Oxygen', incubationDuration: 24, stage: 2 },
     { name: 'Harvest', dayOffset: 5, hours: 12, mfgPeople: 5, qaStaff: 1, vesselSize: '-', vesselQty: 1, incubatorType: '-', incubationDuration: 0, stage: 2 }
   ]);
@@ -185,8 +185,8 @@ function reserveIncubatorWindow(inc, start, end) {
     console.log(`Total BSCs available (all suites): ${totalBSCs}`);
     
     // Pool ALL incubators across ALL suites
-    const totalCO2Incubators = incubatorConfig.co2CountPerSuite * suites.length;
-    const totalLowO2Incubators = incubatorConfig.lowOxygenCountPerSuite * suites.length;
+    const totalCO2Incubators = incubatorConfig.co2CountPerSuite * suites.length* incubatorConfig.patientsPerIncubator;;
+    const totalLowO2Incubators = incubatorConfig.lowOxygenCountPerSuite * suites.length* incubatorConfig.patientsPerIncubator;;
     const incubatorUsage = {
       'CO2': Array(totalCO2Incubators).fill().map(() => ({})),
       'Low Oxygen': Array(totalLowO2Incubators).fill().map(() => ({}))
@@ -329,8 +329,8 @@ function reserveIncubatorWindow(inc, start, end) {
       : 0;
 
     // Incubators (count unique integer hours only, within horizon)
-    const co2IncCount = incubatorUsage['CO2']?.length ?? 0;
-    const lowO2IncCount = incubatorUsage['Low Oxygen']?.length ?? 0;
+    const co2IncCount = (incubatorUsage['CO2']?.length ?? 0) * incubatorConfig.patientsPerIncubator;
+    const lowO2IncCount = (incubatorUsage['Low Oxygen']?.length ?? 0) * incubatorConfig.patientsPerIncubator;   
 
     let co2UsedHours = 0, lowO2UsedHours = 0;
     for (const [type, incs] of Object.entries(incubatorUsage)) {

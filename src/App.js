@@ -23,8 +23,9 @@ const CapacityPlanner = () => {
   
   const [facilityConfig, setFacilityConfig] = useState({
     cleaningTime: 0.5, // hours
-    stageGapDays: 7,
-    maxDelayDays: 30  // Maximum delay threshold in days
+    stageGapDays: 5,
+    maxDelayDays: 999,  // Maximum delay threshold in days
+    bscDowntimePct: 15, // new add this
   });
 
   // Incubator Configuration
@@ -169,11 +170,13 @@ function reserveIncubatorWindow(inc, start, end) {
     }
     return -1;
   };
+  const bscDowntimeFraction = (facilityConfig.bscDowntimePct ?? 0) / 100;
 
   // Scheduling Engine - TRUE UNCONSTRAINED (All BSCs pooled)
   const calculateUnconstrainedCapacity = () => {
     const durationHours = simParams.durationMonths * 30 * 24;
     const durationDays = Math.floor(durationHours / 24);
+    
     
     console.log('\n=== TRUE UNCONSTRAINED SCHEDULING (POOLED BSCs) ===');
     console.log(`Duration: ${durationDays} days (${simParams.durationMonths} months)`);
@@ -498,7 +501,9 @@ function reserveIncubatorWindow(inc, start, end) {
       }
       
       // Update BSC availability - only for process time + cleaning
-      bscAvailability[bestBSC] = processEndHour + facilityConfig.cleaningTime;
+      // Apply BSC downtime factor to simulate cleaning/reset between processes
+      const downtimeHours = (process.hours + facilityConfig.cleaningTime) * bscDowntimeFraction;
+      bscAvailability[bestBSC] = processEndHour + facilityConfig.cleaningTime + downtimeHours;
       
       // Determine which suite this BSC belongs to for reporting
       const suiteIndex = getSuiteFromBSC(bestBSC);
@@ -2002,6 +2007,21 @@ if (process.incubatorType !== '-') {
                       className="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
                     />
                   </div>
+                  <label className="block text-xs font-medium text-gray-600 mt-2">
+                    BSC Downtime (%)
+                  </label>
+                  <input
+                    type="number"
+                    value={facilityConfig.bscDowntimePct}
+                    onChange={(e) =>
+                      setFacilityConfig({
+                        ...facilityConfig,
+                        bscDowntimePct: Number(e.target.value),
+                      })
+                    }
+                    className="w-full p-1 border rounded text-sm"
+                  />
+                  <p className="text-[10px] text-gray-400">Percent of Time BSC or Room Unavailable</p>
                   <div>
                     <label className="block text-xs font-medium text-gray-700 mb-1">Stage Gap (days)</label>
                     <input

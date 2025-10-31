@@ -170,7 +170,6 @@ function reserveIncubatorWindow(inc, start, end) {
     }
     return -1;
   };
-  const bscDowntimeFraction = (facilityConfig.bscDowntimePct ?? 0) / 100;
 
   // Scheduling Engine - TRUE UNCONSTRAINED (All BSCs pooled)
   const calculateUnconstrainedCapacity = () => {
@@ -183,7 +182,43 @@ function reserveIncubatorWindow(inc, start, end) {
     
     // CRITICAL DIFFERENCE: Pool ALL BSCs across ALL suites
     const totalBSCs = getTotalBSCs();
-    const bscAvailability = Array(totalBSCs).fill(0);
+    
+    const bscDowntimeFraction = (facilityConfig.bscDowntimePct ?? 0) / 100;
+
+    // ✅ new safety block
+    if (bscDowntimeFraction >= 1) {
+      console.log('100% downtime — no BSC capacity.');
+      return {
+        schedule: [],
+        monthlyCapacity: Array(simParams.durationMonths).fill(0),
+        totalCapacity: 0,
+        batchesScheduled: 0,
+        staffRequirements: { peakMfgStaff: 0, peakQaStaff: 0, avgMfgStaff: 0, avgQaStaff: 0 },
+        utilizationMetrics: { bscUtilization: 0, co2Utilization: 0, lowO2Utilization: 0, bottleneck: 'None' },
+        hiringRequirements: { mfgFTE: 0, qaFTE: 0 }
+      };
+    }
+
+    // ✅ reduce BSCs based on downtime percent
+    const effectiveBSCs = Math.floor(totalBSCs * (1 - bscDowntimeFraction));
+    if (effectiveBSCs < 1) {
+      console.log('Effective BSC count <1, treating as zero capacity.');
+      return {
+        schedule: [],
+        monthlyCapacity: Array(simParams.durationMonths).fill(0),
+        totalCapacity: 0,
+        batchesScheduled: 0,
+        staffRequirements: { peakMfgStaff: 0, peakQaStaff: 0, avgMfgStaff: 0, avgQaStaff: 0 },
+        utilizationMetrics: { bscUtilization: 0, co2Utilization: 0, lowO2Utilization: 0, bottleneck: 'None' },
+        hiringRequirements: { mfgFTE: 0, qaFTE: 0 }
+      };
+    }
+    // ✅ ADD THIS LINE ↓↓↓
+    const bscAvailability = Array(effectiveBSCs).fill(0);
+
+      // scaling factor for downtime effect
+    const downtimeScale = 1 / (1 - bscDowntimeFraction);
+
     
     console.log(`Total BSCs available (all suites): ${totalBSCs}`);
     
@@ -240,7 +275,9 @@ function reserveIncubatorWindow(inc, start, end) {
           hourlyQaUsed,
           mfgAvailablePerHour,
           qaAvailablePerHour,
-          durationHours
+          durationHours,
+          downtimeScale,
+          bscDowntimeFraction
         );
 
         // ✅ New safe-guard checks
@@ -420,7 +457,7 @@ function reserveIncubatorWindow(inc, start, end) {
   // NEW: Schedule batch in truly unconstrained mode - any BSC, any suite
   const scheduleUnconstrainedBatch = (batchId, startHour, bscAvailability, incubatorUsage, 
                                        hourlyMfgUsed, hourlyQaUsed, mfgAvailablePerHour, 
-                                       qaAvailablePerHour, durationHours) => {
+                                       qaAvailablePerHour, durationHours,downtimeScale,bscDowntimeFraction) => {
     const batchProcesses = [];
     const maxDelayHours = facilityConfig.maxDelayDays * 24;
     
@@ -502,6 +539,7 @@ function reserveIncubatorWindow(inc, start, end) {
       
       // Update BSC availability - only for process time + cleaning
       // Apply BSC downtime factor to simulate cleaning/reset between processes
+      // scaling factor for downtime effect
       const downtimeHours = (process.hours + facilityConfig.cleaningTime) * bscDowntimeFraction;
       bscAvailability[bestBSC] = processEndHour + facilityConfig.cleaningTime + downtimeHours;
       
